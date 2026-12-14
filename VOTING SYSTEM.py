@@ -1,72 +1,135 @@
+"""Tkinter interface for the local SQLite voting-system demo."""
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
-class VotingSystem:
+from voting_store import AlreadyVotedError, VotingStore
+
+
+class VotingApplication:
     def __init__(self, root):
         self.root = root
-        self.root.title('Voting Management System')
+        self.root.title("Voting Management System")
+        self.root.geometry("480x420")
+        self.root.minsize(380, 340)
+        self.store = VotingStore()
+        self.voter_id = None
+        self.username = ""
+        self.show_login()
 
-        # Dummy data for authentication and candidates
-        self.users = {'Amit': 'pps', 'Saurav': 'oops'}
-        self.candidates = {'1': 'Rsp', '2': 'Bjp'}
+    def clear(self):
+        for widget in self.root.winfo_children():
+            widget.destroy()
 
-        # Start the voting process
-        self.start()
+    def heading(self, title, subtitle=None):
+        ttk.Label(self.root, text=title, font=("Segoe UI", 20, "bold")).pack(pady=(22, 6))
+        if subtitle:
+            ttk.Label(self.root, text=subtitle, wraplength=400, justify="center").pack(pady=(0, 14))
 
-    def start(self):
-        # Display welcome message and instructions
-        messagebox.showinfo('Welcome', 'Welcome to the Python Voting Management System. Please enter your username and password to vote.')
+    def show_login(self):
+        self.clear()
+        self.heading("Welcome to the Voting System", "Sign in to cast your vote. Each registered account can vote once.")
+        form = ttk.Frame(self.root, padding=20)
+        form.pack(fill="x")
+        ttk.Label(form, text="Username").pack(anchor="w")
+        username = ttk.Entry(form)
+        username.pack(fill="x", pady=(4, 12))
+        ttk.Label(form, text="Password").pack(anchor="w")
+        password = ttk.Entry(form, show="•")
+        password.pack(fill="x", pady=(4, 16))
 
-        # Create and pack widgets for username and password input
-        self.username_label = tk.Label(self.root, text='Votername:')
-        self.username_entry = tk.Entry(self.root)
-        self.password_label = tk.Label(self.root, text='Password:')
-        self.password_entry = tk.Entry(self.root, show='@')
-        self.login_button = tk.Button(self.root, text='Login', command=self.authenticate_user)
+        def login():
+            voter_id = self.store.authenticate(username.get(), password.get())
+            if voter_id is None:
+                messagebox.showerror("Sign in failed", "Username or password is incorrect.", parent=self.root)
+                return
+            self.voter_id = voter_id
+            self.username = username.get().strip()
+            self.show_voting()
 
-        self.username_label.pack()
-        self.username_entry.pack()
-        self.password_label.pack()
-        self.password_entry.pack()
-        self.login_button.pack()
+        ttk.Button(form, text="Sign in", command=login).pack(fill="x")
+        ttk.Button(form, text="Create voter account", command=self.show_register).pack(fill="x", pady=(8, 0))
+        ttk.Button(self.root, text="View current results", command=self.show_results).pack(pady=6)
+        ttk.Label(self.root, text="Local demonstration only — not suitable for official elections.",
+                  foreground="#9b2c2c", wraplength=420).pack(side="bottom", pady=14)
 
-    def authenticate_user(self):
-        username = self.username_entry.get()
-        password = self.password_entry.get()
+    def show_register(self):
+        self.clear()
+        self.heading("Create voter account", "Choose a username and a password of at least 8 characters.")
+        form = ttk.Frame(self.root, padding=20)
+        form.pack(fill="x")
+        ttk.Label(form, text="Username").pack(anchor="w")
+        username = ttk.Entry(form)
+        username.pack(fill="x", pady=(4, 10))
+        ttk.Label(form, text="Password").pack(anchor="w")
+        password = ttk.Entry(form, show="•")
+        password.pack(fill="x", pady=(4, 10))
+        ttk.Label(form, text="Confirm password").pack(anchor="w")
+        confirm = ttk.Entry(form, show="•")
+        confirm.pack(fill="x", pady=(4, 16))
 
-        if username in self.users and self.users[username] == password:
-            # If the username and password are valid
-            self.display_candidates()
-        else:
-            # If the Votername and password are invalid
-            messagebox.showerror('Error', 'Invalid Votername or password. Please try again.')
+        def register():
+            if password.get() != confirm.get():
+                messagebox.showerror("Registration failed", "The passwords do not match.", parent=self.root)
+                return
+            try:
+                self.voter_id = self.store.register(username.get(), password.get())
+                self.username = username.get().strip()
+            except ValueError as exc:
+                messagebox.showerror("Registration failed", str(exc), parent=self.root)
+                return
+            messagebox.showinfo("Account created", "Your voter account is ready.", parent=self.root)
+            self.show_voting()
 
-    def display_candidates(self):
-        # Fetch the list of candidates from the database and display them to the user
-        self.candidate_label = tk.Label(self.root, text='Candidates:')
-        self.candidate_label.pack()
+        ttk.Button(form, text="Create account", command=register).pack(fill="x")
+        ttk.Button(form, text="Back to sign in", command=self.show_login).pack(fill="x", pady=(8, 0))
 
-        for id, name in self.candidates.items():
-            button = tk.Button(self.root, text=name, command=lambda id=id: self.vote(id))
-            button.pack()
+    def show_voting(self):
+        self.clear()
+        if self.store.has_voted(self.voter_id):
+            self.heading("Vote already recorded", f"Welcome back, {self.username}. This account has already voted.")
+            ttk.Label(self.root, text="The system does not allow a second vote from the same account.").pack(pady=10)
+            ttk.Button(self.root, text="View results", command=self.show_results).pack(pady=8)
+            ttk.Button(self.root, text="Sign out", command=self.show_login).pack()
+            return
 
-    def vote(self, candidate_id):
-        # Validate the selected candidate and submit the vote to the database
-        if candidate_id in self.candidates:
-            # If the candidate ID is valid
-            confirm = messagebox.askyesno('Confirm', f'You have selected {self.candidates[candidate_id]}. Do you want to confirm your vote?')
+        self.heading("Cast your vote", f"Signed in as {self.username}. Select one candidate.")
+        for candidate_id, candidate_name in self.store.candidates():
+            ttk.Button(
+                self.root,
+                text=candidate_name,
+                command=lambda selected=candidate_id, name=candidate_name: self.confirm_vote(selected, name),
+            ).pack(fill="x", padx=60, pady=8)
+        ttk.Button(self.root, text="Sign out", command=self.show_login).pack(pady=18)
 
-            if confirm:
-                # If the vote submission is successful
-                messagebox.showinfo('Success', 'Your vote has been successfully submitted. Thank you for voting.')
-                self.root.quit()
-            else:
-                # If the vote submission is unsuccessful
-                messagebox.showerror('Error', 'There was an error submitting your vote. Please try again.')
-        else:
-            # If the candidate ID is invalid
-            messagebox.showerror('Error', 'Invalid candidate ID. Please select a valid candidate.')
+    def confirm_vote(self, candidate_id, candidate_name):
+        confirmed = messagebox.askyesno(
+            "Confirm vote",
+            f"Submit your vote for {candidate_name}? This action cannot be undone.",
+            parent=self.root,
+        )
+        if not confirmed:
+            return
+        try:
+            self.store.cast_vote(self.voter_id, candidate_id)
+        except AlreadyVotedError as exc:
+            messagebox.showerror("Vote not recorded", str(exc), parent=self.root)
+            self.show_voting()
+            return
+        messagebox.showinfo("Vote submitted", "Your vote has been recorded.", parent=self.root)
+        self.show_results()
 
-root = tk.Tk()
-app = VotingSystem(root)
-root.mainloop()
+    def show_results(self):
+        self.clear()
+        self.heading("Voting Results", "Current totals stored in this application's local database.")
+        for candidate_name, count in self.store.results():
+            ttk.Label(self.root, text=f"{candidate_name}: {count} vote(s)",
+                      font=("Segoe UI", 13)).pack(pady=7)
+        ttk.Button(self.root, text="Back", command=self.show_voting if self.voter_id else self.show_login).pack(pady=18)
+        ttk.Label(self.root, text="Results are visible in this local demo and are not independently audited.",
+                  foreground="#9b2c2c", wraplength=420).pack(side="bottom", pady=12)
+
+
+if __name__ == "__main__":
+    window = tk.Tk()
+    VotingApplication(window)
+    window.mainloop()
